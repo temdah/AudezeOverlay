@@ -125,10 +125,10 @@ unsafe fn run() -> Result<()> {
                 h: 12,
                 visible: true,
             };
-            for n in 1..4 {
-                config.cards[n] = Card {
+            for (n, card) in config.cards[1..4].iter_mut().enumerate() {
+                *card = Card {
                     x: 0,
-                    y: 12 + (n as i32 - 1) * 5,
+                    y: 12 + n as i32 * 5,
                     w: 12,
                     h: 5,
                     visible: true,
