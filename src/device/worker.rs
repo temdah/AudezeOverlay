@@ -46,6 +46,7 @@ pub fn trace_present(delivery: Delivery, alpha: u8, chat: Option<u8>) {
     }
 }
 const QUERY_COUNT: usize = Query::DongleFirmware as usize + 1;
+const _: () = assert!(QUERY_COUNT <= u16::BITS as usize);
 const DEVICE_INFO: [Query; 3] = [
     Query::Shutdown,
     Query::HeadsetFirmware,
@@ -56,7 +57,7 @@ fn next_query(
     now: Instant,
     previous: Option<Query>,
 ) -> Option<usize> {
-    let background = (1..7)
+    let background = (1..QUERIES.len())
         .filter(|i| due[*i].is_some_and(|at| at <= now))
         .min_by_key(|i| due[*i]);
     if due[0].is_some_and(|at| at <= now) && (previous != Some(Query::Mix) || background.is_none())
@@ -771,7 +772,7 @@ pub fn start(
                         read_ready.min(t + query_timeout(q))
                     } else {
                         let next = if worker.pending.lock().unwrap().is_empty() {
-                            due[..7]
+                            due[..QUERIES.len()]
                                 .iter()
                                 .flatten()
                                 .copied()
@@ -847,6 +848,15 @@ pub fn command_matches(c: &Command, s: &SoundState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn periodic_schedule_indexes_match_the_wire_queries() {
+        for (index, query) in QUERIES.iter().enumerate() {
+            assert_eq!(*query as usize, index);
+        }
+        for query in DEVICE_INFO {
+            assert!(!QUERIES.contains(&query));
+        }
+    }
     #[test]
     fn unavailable_fields_are_never_scheduled_even_long_after_connecting() {
         let start = Instant::now();

@@ -286,11 +286,13 @@ impl<'a> Canvas<'a> {
         let width = local.pix.width() as usize;
         let left = (fill.x - r.x) * scale;
         let right = left + fill.w * scale;
-        for (i, pixel) in local.pix.pixels_mut().iter_mut().enumerate() {
-            let x = (i % width) as f32 + 0.5;
-            if x < left || x > right {
-                *pixel = tiny_skia::PremultipliedColorU8::TRANSPARENT;
-            }
+        // Test the two pixel-center cutoffs once, rather than doing a
+        // remainder and two floating-point comparisons for every pixel.
+        let start = ((left - 0.5).ceil() as usize).min(width);
+        let end = (((right - 0.5).floor() + 1.) as usize).min(width);
+        for row in local.pix.pixels_mut().chunks_exact_mut(width) {
+            row[..start].fill(PremultipliedColorU8::TRANSPARENT);
+            row[end..].fill(PremultipliedColorU8::TRANSPARENT);
         }
         self.pix.draw_pixmap(
             (r.x * scale).round() as i32,
@@ -404,13 +406,19 @@ impl<'a> Canvas<'a> {
         width: f32,
     ) {
         let steps = ((to - from).abs() / 3.).ceil().max(1.) as usize;
-        let pts: Vec<_> = (0..=steps)
-            .map(|i| {
-                let a = (from + (to - from) * i as f32 / steps as f32).to_radians();
-                (x + r * a.cos(), y + r * a.sin())
-            })
-            .collect();
-        self.line(&pts, color, alpha, width)
+        let mut path = PathBuilder::new();
+        for i in 0..=steps {
+            let angle = (from + (to - from) * i as f32 / steps as f32).to_radians();
+            let point = (x + r * angle.cos(), y + r * angle.sin());
+            if i == 0 {
+                path.move_to(point.0, point.1);
+            } else {
+                path.line_to(point.0, point.1);
+            }
+        }
+        if let Some(path) = path.finish() {
+            self.path(&path, color, alpha, Some(width));
+        }
     }
     pub fn wrapped_text(&mut self, text: &str, r: Box2, size: f32, color: u32) {
         let mut line = String::new();
@@ -535,28 +543,36 @@ impl<'a> Canvas<'a> {
         let px = (size * self.scale).round().max(1.) as u16;
         let f = &self.painter.fonts[usize::from(bold)];
         let max = r.w * self.scale;
-        let mut chars = String::new();
+        // Borrow a UTF-8 prefix, including when truncation needs an ellipsis.
+        let mut prefix = text;
+        let mut ellipsis = None;
         let mut total = 0.;
-        for c in text.chars() {
-            let w = f.metrics(c, px as f32).advance_width;
-            if total + w > max {
-                while !chars.is_empty() && total + f.metrics('…', px as f32).advance_width > max {
-                    let c = chars.pop().unwrap();
-                    total -= f.metrics(c, px as f32).advance_width;
+        for (index, c) in text.char_indices() {
+            let advance = f.metrics(c, px as f32).advance_width;
+            if total + advance > max {
+                prefix = &text[..index];
+                let dots = f.metrics('…', px as f32).advance_width;
+                while total + dots > max {
+                    let Some(last) = prefix.chars().next_back() else {
+                        break;
+                    };
+                    prefix = &prefix[..prefix.len() - last.len_utf8()];
+                    total -= f.metrics(last, px as f32).advance_width;
                 }
-                chars.push('…');
-                total += f.metrics('…', px as f32).advance_width;
+                ellipsis = Some('…');
+                total += dots;
                 break;
             }
-            chars.push(c);
-            total += w;
+            total += advance;
         }
         let mut pen = r.x * self.scale + if center { (max - total) / 2. } else { 0. };
         let baseline = r.y * self.scale
             + f.horizontal_line_metrics(px as f32)
                 .map(|m| m.ascent)
                 .unwrap_or(px as f32);
-        for c in chars.chars() {
+        let opacity = opacity.clamp(0., 1.);
+        let rgb = [(color >> 16) & 255, (color >> 8) & 255, color & 255];
+        for c in prefix.chars().chain(ellipsis) {
             let (m, b) =
                 self.painter.glyphs.entry((c, px, bold)).or_insert_with(|| {
                     self.painter.fonts[usize::from(bold)].rasterize(c, px as f32)
@@ -580,16 +596,13 @@ impl<'a> Canvas<'a> {
                     }) {
                         continue;
                     }
-                    let a = (b[yy * m.width + xx] as f32 * opacity.clamp(0., 1.)).round() as u32;
+                    let a = (b[yy * m.width + xx] as f32 * opacity).round() as u32;
                     if a == 0 {
                         continue;
                     }
                     let at = ((y * width + x) * 4) as usize;
                     let dst = &mut self.pix.data_mut()[at..at + 4];
-                    for (i, chan) in [(color >> 16) & 255, (color >> 8) & 255, color & 255]
-                        .into_iter()
-                        .enumerate()
-                    {
+                    for (i, chan) in rgb.into_iter().enumerate() {
                         dst[i] = ((chan * a + dst[i] as u32 * (255 - a) + 127) / 255) as u8;
                     }
                     dst[3] = (a + (dst[3] as u32 * (255 - a) + 127) / 255).min(255) as u8;

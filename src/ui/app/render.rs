@@ -58,9 +58,13 @@ pub(in crate::ui) fn render_frame(app: &mut App, prepare_hidden: bool) {
     let popup_config = app
         .popup_cards
         .map(|mask| app.config.notification_layout(mask));
-    let config = popup_config.as_ref().unwrap_or(&app.config);
+    let config = &app.config;
+    let popup_cards = popup_config.as_ref().map(|layout| &layout.cards);
     let animation = app.presentation.frame(
-        dashboard::card_boxes(config, w as f32 / scale, h as f32 / scale),
+        popup_cards.map_or_else(
+            || dashboard::card_boxes(config, w as f32 / scale, h as f32 / scale),
+            |cards| dashboard::notification_boxes(config, cards),
+        ),
         &app.sound,
         matches!(app.drag, Drag::Mix),
         app.config.animations
@@ -91,7 +95,7 @@ pub(in crate::ui) fn render_frame(app: &mut App, prepare_hidden: bool) {
         recording: app.recording,
         recorded_key: app.recorded_key,
         notification_options: app.notification_options,
-        popup_cards: app.popup_cards,
+        popup_cards,
         number_edit: app.number_edit.as_ref(),
         mix,
         demo: app.demo,

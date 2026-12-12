@@ -142,25 +142,47 @@ pub fn place_in(cards: &mut [Card; 6], i: usize, mut proposed: Card, cols: i32, 
     proposed.h = proposed.h.clamp(mh, rows);
     proposed.x = proposed.x.clamp(0, cols - proposed.w);
     proposed.y = proposed.y.clamp(0, rows - proposed.h);
-    let mut candidates = vec![];
-    for y in 0..=rows - proposed.h {
-        for x in 0..=cols - proposed.w {
-            candidates.push(((x - proposed.x).pow(2) + (y - proposed.y).pow(2), x, y));
-        }
+    let best = {
+        let obstacles = neighbors(cards, i);
+        // A closest free point must be at the requested coordinate or flush
+        // with a neighbor on each axis. Otherwise it can move one step closer.
+        let xs = std::iter::once(proposed.x).chain(
+            obstacles
+                .clone()
+                .flat_map(|c| [c.x - proposed.w, c.x + c.w]),
+        );
+        let ys = std::iter::once(proposed.y).chain(
+            obstacles
+                .clone()
+                .flat_map(|c| [c.y - proposed.h, c.y + c.h]),
+        );
+        xs.filter(|x| (0..=cols - proposed.w).contains(x))
+            .flat_map(|x| ys.clone().map(move |y| Card { x, y, ..proposed }))
+            .filter(|c| {
+                (0..=rows - proposed.h).contains(&c.y) && !obstacles.clone().any(|o| c.overlaps(o))
+            })
+            .min_by_key(|c| {
+                (
+                    (c.x - proposed.x).pow(2) + (c.y - proposed.y).pow(2),
+                    c.x,
+                    c.y,
+                )
+            })
+    };
+    if let Some(c) = best {
+        cards[i] = c;
+        true
+    } else {
+        false
     }
-    candidates.sort();
-    for (_, x, y) in candidates {
-        let c = Card { x, y, ..proposed };
-        if cards
-            .iter()
-            .enumerate()
-            .all(|(j, o)| j == i || !o.visible || !c.overlaps(*o))
-        {
-            cards[i] = c;
-            return true;
-        }
-    }
-    false
+}
+
+fn neighbors(cards: &[Card; 6], i: usize) -> impl Iterator<Item = Card> + Clone + '_ {
+    cards
+        .iter()
+        .copied()
+        .enumerate()
+        .filter_map(move |(j, c)| (i != j && c.visible).then_some(c))
 }
 
 /// Preview a move against the layout captured at mouse-down. Reusing that snapshot
@@ -292,6 +314,12 @@ fn swap_into_slot(
     {
         return None;
     }
+    // A valid preferred arrangement ranks first for every displaced card.
+    // Most swaps need no packing search or allocation of candidate lists.
+    preferred[i] = destination;
+    if valid_in(&preferred, cols, rows) {
+        return Some(preferred);
+    }
     let candidates: Vec<_> = moving
         .iter()
         .map(|&k| placement_candidates(preferred[k], k, cols, rows))
@@ -319,15 +347,19 @@ fn placement_candidates(preferred: Card, i: usize, cols: i32, rows: i32) -> Vec<
     let mut ranked = Vec::new();
     // Try the destination's useful dimensions first, then compact sizes. A card
     // is never made shorter than the renderer can display its controls.
-    for (w, h) in [
+    let sizes = [
         (preferred.w, preferred.h),
         (preferred.w, min_h),
         (min_w, preferred.h),
         (min_w, min_h),
-    ] {
+    ];
+    for (index, &(w, h)) in sizes.iter().enumerate() {
+        if sizes[..index].contains(&(w, h)) {
+            continue;
+        }
+        let size_cost = (preferred.w - w).abs() + (preferred.h - h).abs();
         for y in 0..=rows - h {
             for x in 0..=cols - w {
-                let size_cost = (preferred.w - w).abs() + (preferred.h - h).abs();
                 let score =
                     size_cost * 10_000 + (preferred.x - x).pow(2) + (preferred.y - y).pow(2);
                 ranked.push((score, y, x, w, h));
@@ -335,7 +367,6 @@ fn placement_candidates(preferred: Card, i: usize, cols: i32, rows: i32) -> Vec<
         }
     }
     ranked.sort_unstable();
-    ranked.dedup();
     ranked
         .into_iter()
         .map(|(_, y, x, w, h)| Card {
@@ -393,25 +424,28 @@ pub fn resize_in(cards: &mut [Card; 6], i: usize, proposed: Card, cols: i32, row
     }
     let wanted_w = proposed.w.clamp(mw, cols - c.x);
     let wanted_h = proposed.h.clamp(mh, rows - c.y);
-    let mut sizes = vec![];
-    for h in mh..=wanted_h {
-        for w in mw..=wanted_w {
-            sizes.push(((wanted_w - w).pow(2) + (wanted_h - h).pow(2), w, h));
-        }
+    // For a fixed width only the tallest legal height can be optimal.
+    // The height limit changes only when we cross a neighbor's left edge.
+    let best = {
+        let obstacles = neighbors(cards, i).filter(|o| o.x + o.w > c.x && o.y + o.h > c.y);
+        std::iter::once(wanted_w)
+            .chain(obstacles.clone().map(|o| o.x - c.x))
+            .filter(|w| (mw..=wanted_w).contains(w))
+            .filter_map(|w| {
+                let h = obstacles
+                    .clone()
+                    .filter(|o| o.x < c.x + w)
+                    .fold(wanted_h, |h, o| h.min(o.y - c.y));
+                (h >= mh).then_some(((wanted_w - w).pow(2) + (wanted_h - h).pow(2), w, h))
+            })
+            .min()
+    };
+    if let Some((_, w, h)) = best {
+        cards[i] = Card { w, h, ..c };
+        true
+    } else {
+        false
     }
-    sizes.sort_unstable();
-    for (_, w, h) in sizes {
-        let resized = Card { w, h, ..c };
-        if cards
-            .iter()
-            .enumerate()
-            .all(|(j, o)| j == i || !o.visible || !resized.overlaps(*o))
-        {
-            cards[i] = resized;
-            return true;
-        }
-    }
-    false
 }
 pub fn extent(cards: &[Card; 6]) -> (i32, i32) {
     cards
@@ -455,6 +489,53 @@ pub fn restore(cards: &mut [Card; 6], i: usize, cols: i32, rows: i32) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn edge_search_matches_exhaustive_grid_including_ties() {
+        let original = defaults();
+        for i in 0..6 {
+            for (cols, rows) in [(12, 15), (19, 22)] {
+                for x in (0..cols).step_by(2) {
+                    for y in (0..rows).step_by(2) {
+                        let mut cards = original;
+                        let (w, h) = (5 + x % 5, 3 + y % 6);
+                        let target = card(x.min(cols - w), y.min(rows - h), w, h);
+                        let empty = |c: Card| {
+                            original
+                                .iter()
+                                .enumerate()
+                                .all(|(j, o)| j == i || !o.visible || !o.overlaps(c))
+                        };
+                        let expected = (0..=cols - w)
+                            .flat_map(|a| (0..=rows - h).map(move |b| card(a, b, w, h)))
+                            .filter(|c| empty(*c))
+                            .min_by_key(|c| {
+                                ((c.x - target.x).pow(2) + (c.y - target.y).pow(2), c.x, c.y)
+                            });
+                        assert_eq!(
+                            place_in(&mut cards, i, target, cols, rows),
+                            expected.is_some()
+                        );
+                        assert_eq!(cards[i], expected.unwrap_or(original[i]));
+                        let c = original[i];
+                        let max_w = (x + 5).min(cols - c.x);
+                        let max_h = (y + 3).min(rows - c.y);
+                        let expected = (5..=max_w)
+                            .flat_map(|w| (3..=max_h).map(move |h| Card { w, h, ..c }))
+                            .filter(|r| empty(*r))
+                            .min_by_key(|r| {
+                                ((r.w - max_w).pow(2) + (r.h - max_h).pow(2), r.w, r.h)
+                            });
+                        let mut cards = original;
+                        assert_eq!(
+                            resize_in(&mut cards, i, card(0, 0, x + 5, y + 3), cols, rows),
+                            expected.is_some()
+                        );
+                        assert_eq!(cards[i], expected.unwrap_or(c));
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn growing_pushes_neighbours_and_rejects_an_impossible_extent_atomically() {
         let mut cards = defaults();

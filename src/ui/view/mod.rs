@@ -79,7 +79,7 @@ pub struct View<'a> {
     pub note: &'a str,
     pub recording: bool,
     pub notification_options: bool,
-    pub popup_cards: Option<u8>,
+    pub popup_cards: Option<&'a [layout::Card; 6]>,
     pub recorded_key: Option<(u32, u32)>,
     pub number_edit: Option<&'a audeze_overlay::input::NumberDraft>,
     pub mix: f32,
@@ -151,11 +151,21 @@ fn switch(c: &mut Canvas, h: &mut Vec<Hit>, r: Box2, on: bool, a: Action) {
     h.push(Hit { rect: r, action: a });
 }
 pub fn card_boxes(config: &Config, _w: f32, _h: f32) -> [Box2; 6] {
+    boxes(config, &config.cards, config.card_top())
+}
+pub fn notification_boxes(config: &Config, cards: &[layout::Card; 6]) -> [Box2; 6] {
+    boxes(
+        config,
+        cards,
+        audeze_overlay::config::NotificationLayout::TOP,
+    )
+}
+fn boxes(config: &Config, cards: &[layout::Card; 6], top: f32) -> [Box2; 6] {
     let (cw, ch) = (config.cell_width, config.cell_height);
-    config.cards.map(|r| {
+    cards.map(|r| {
         Box2::new(
             12. + r.x as f32 * cw + 4.,
-            config.card_top() + r.y as f32 * ch + 4.,
+            top + r.y as f32 * ch + 4.,
             r.w as f32 * cw - 8.,
             r.h as f32 * ch - 8.,
         )
@@ -195,10 +205,10 @@ pub fn render_reusing(
         v.config.background_opacity as f32 / 100.
     };
     c.rect(Box2::new(0., 0., w, h), 0x101010, bg, 8.);
-    if v.popup_cards.is_some() {
-        let cards = card_boxes(v.config, w, h);
+    if let Some(popup) = v.popup_cards {
+        let cards = notification_boxes(v.config, popup);
         for (i, r) in cards.iter().copied().enumerate() {
-            if !v.config.cards[i].visible {
+            if !popup[i].visible {
                 continue;
             }
             c.rect(r, 0x171717, v.config.card_opacity as f32 / 100., 10.);

@@ -5,6 +5,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Transient card geometry. No profile data or preferences are copied per frame.
+#[derive(Clone, Copy, Debug)]
+pub struct NotificationLayout {
+    pub cards: [crate::layout::Card; 6],
+    pub width: u32,
+    pub height: u32,
+}
+impl NotificationLayout {
+    pub const TOP: f32 = 8.;
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -26,8 +37,6 @@ pub struct Config {
     pub minimal_cards: [bool; 6],
     pub inline_eq: bool,
     pub changed_card_only: bool,
-    #[serde(skip)]
-    pub popup: bool,
     #[serde(deserialize_with = "deserialize_cards")]
     pub cards: [crate::layout::Card; 6],
     pub grid_rows: i32,
@@ -71,7 +80,6 @@ impl Default for Config {
             minimal_cards: [false; 6],
             inline_eq: false,
             changed_card_only: false,
-            popup: false,
             cards: crate::layout::defaults(),
             grid_rows: 15,
             grid_columns: 12,
@@ -112,28 +120,23 @@ impl Config {
         self.eq.import_model_names(family, xbox);
     }
     pub fn card_top(&self) -> f32 {
-        if self.popup {
-            8.
-        } else if self.status_icons {
+        if self.status_icons {
             142.
         } else {
             74.
         }
     }
     /// A temporary layout only; never overwrites the player's saved card positions.
-    pub fn notification_layout(&self, mask: u8) -> Self {
-        let mut result = self.clone();
-        result.popup = true;
-        result.status_icons = false;
-        result.preserve_space = false;
+    pub fn notification_layout(&self, mask: u8) -> NotificationLayout {
+        let mut cards = self.cards;
         let mut y = 0;
-        for (i, card) in result.cards.iter_mut().enumerate() {
+        for (i, card) in cards.iter_mut().enumerate() {
             card.visible = mask & (1 << i) != 0;
             if card.visible {
                 card.x = 0;
                 card.y = y;
                 card.w = card.w.clamp(5, 7);
-                card.h = if i == 0 && !result.minimal_cards[0] {
+                card.h = if i == 0 && !self.minimal_cards[0] {
                     8
                 } else {
                     3
@@ -141,22 +144,31 @@ impl Config {
                 y += card.h;
             }
         }
-        result.width = result.minimum_width();
-        result.height = result.minimum_height();
-        result
+        let (width, height) = self.content_size(&cards, NotificationLayout::TOP);
+        NotificationLayout {
+            cards,
+            width,
+            height,
+        }
     }
     pub fn vertical_padding(&self) -> f32 {
         self.card_top() + 16.
     }
-    pub fn minimum_height(&self) -> u32 {
-        (self.vertical_padding() + crate::layout::extent(&self.cards).1 as f32 * self.cell_height)
+    fn content_size(&self, cards: &[crate::layout::Card; 6], top: f32) -> (u32, u32) {
+        let (columns, rows) = crate::layout::extent(cards);
+        let width = (24. + columns.max(5) as f32 * self.cell_width)
             .ceil()
-            .max(160.) as u32
+            .max(232.);
+        let height = (top + 16. + rows as f32 * self.cell_height)
+            .ceil()
+            .max(160.);
+        (width as u32, height as u32)
+    }
+    pub fn minimum_height(&self) -> u32 {
+        self.content_size(&self.cards, self.card_top()).1
     }
     pub fn minimum_width(&self) -> u32 {
-        (24. + crate::layout::extent(&self.cards).0.max(5) as f32 * self.cell_width)
-            .ceil()
-            .max(232.) as u32
+        self.content_size(&self.cards, self.card_top()).0
     }
     pub fn canvas_cells(&self, width: f32, height: f32) -> (i32, i32) {
         (

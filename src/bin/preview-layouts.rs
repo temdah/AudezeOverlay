@@ -285,8 +285,9 @@ fn main() {
     for (name, config) in [
         ("minimal", minimal),
         ("inline-eq", inline),
-        ("changed-popup", popup),
+        ("changed-popup", config.clone()),
     ] {
+        let notification = (name == "changed-popup").then_some(&popup);
         for scale in [1., 1.5, 2.] {
             let view = View {
                 updates: Default::default(),
@@ -300,7 +301,7 @@ fn main() {
                 recording: false,
                 recorded_key: None,
                 notification_options: false,
-                popup_cards: config.popup.then_some(1),
+                popup_cards: notification.map(|p| &p.cards),
                 number_edit: None,
                 mix: 50.,
                 demo: false,
@@ -310,8 +311,8 @@ fn main() {
             };
             let scene = dashboard::render(
                 &mut painter,
-                (config.width as f32 * scale) as u32,
-                (config.height as f32 * scale) as u32,
+                (notification.map_or(config.width, |p| p.width) as f32 * scale) as u32,
+                (notification.map_or(config.height, |p| p.height) as f32 * scale) as u32,
                 scale,
                 &view,
             );
@@ -325,7 +326,7 @@ fn main() {
                     10
                 );
             }
-            if config.popup {
+            if notification.is_some() {
                 assert!(scene.hits.is_empty());
             }
             scene
