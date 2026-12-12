@@ -206,6 +206,17 @@ pub(super) unsafe fn dispatch(
             Some(LRESULT(0))
         }
         WM_TIMER => match w.0 {
+            UPDATE_POLL | UPDATE_DAILY => {
+                timer_fired(
+                    app,
+                    if w.0 == UPDATE_POLL {
+                        Timer::UpdatePoll
+                    } else {
+                        Timer::UpdateDaily
+                    },
+                );
+                Some(LRESULT(0))
+            }
             TRAY_RETRY => {
                 timer_fired(app, Timer::TrayRetry);
                 Some(LRESULT(0))

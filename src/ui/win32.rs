@@ -41,6 +41,8 @@ const DRAW: u32 = WM_APP + 6;
 const TICK: usize = 1;
 const HOLD: usize = 2;
 const REORDER: usize = 4;
+const UPDATE_POLL: usize = 6;
+const UPDATE_DAILY: usize = 7;
 const TRAY_RETRY: usize = 5;
 // Windows may synchronously re-enter our callback during native API calls.
 // RefCell prevents overlapping mutable access; queued signals are coalesced.
@@ -157,7 +159,7 @@ unsafe fn run() -> Result<()> {
                 .and_then(|i| args.get(i + 1))
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(remembered_page)
-                .min(5),
+                .min(6),
         )
     } else {
         None
@@ -207,6 +209,7 @@ unsafe fn run() -> Result<()> {
             app.note = "The shortcut is already in use. Open Shortcuts to choose another.".into();
         }
         ensure_tray(&mut app);
+        schedule_updates(&mut app);
         if !demo {
             app.controller = Some(device::start(worker_signal(hwnd.0 as isize), latest));
         }

@@ -46,6 +46,8 @@ pub(in crate::ui) fn factory_reset(app: &mut App) {
     }
     app.shell.unregister_hotkey();
     app.config = Config::default();
+    #[cfg(windows)]
+    schedule_updates(app);
     app.eq_editor = audeze_overlay::eq::Editor::default();
     app.hotkey_registered = app
         .shell
@@ -139,6 +141,49 @@ pub(in crate::ui) fn select_monitor(app: &mut App) {
     }
 }
 pub(in crate::ui) fn setting(app: &mut App, key: &str, n: i32) {
+    match key {
+        "shutdown" => {
+            use audeze_overlay::model::Shutdown;
+            if let Some(current) = app.sound.shutdown {
+                let entries: Vec<_> = Shutdown::OPTIONS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| MenuEntry::checkable(i as u32 + 1, t.label(), current == *t))
+                    .collect();
+                if let Some(&delay) = app
+                    .shell
+                    .popup_menu(&entries, MenuOrigin::Panel)
+                    .and_then(|id| Shutdown::OPTIONS.get(id.checked_sub(1)? as usize))
+                {
+                    if current != delay {
+                        send(app, Command::Shutdown(delay));
+                    }
+                }
+            }
+            return;
+        }
+        "refresh-device" => {
+            if let Some(c) = &app.controller {
+                c.refresh_device();
+            }
+            #[cfg(windows)]
+            updates::check_updates(app);
+            return;
+        }
+        #[cfg(windows)]
+        "auto-updates" => {
+            app.config.check_updates = !app.config.check_updates;
+            schedule_updates(app);
+            save(app);
+            return;
+        }
+        #[cfg(windows)]
+        "install-update" => {
+            updates::install(app);
+            return;
+        }
+        _ => (),
+    }
     if matches!(
         key,
         "card0" | "card1" | "card2" | "card3" | "card4" | "card5"

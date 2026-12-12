@@ -11,6 +11,8 @@ mod settings;
 #[cfg(test)]
 mod tests;
 mod tray_registration;
+#[cfg(windows)]
+mod updates;
 use super::{
     draw::{Box2, Painter},
     shell::*,
@@ -34,6 +36,8 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+#[cfg(windows)]
+pub(in crate::ui) use updates::schedule_updates;
 pub(in crate::ui) const MIX_ANIMATION_MS: u64 = 70;
 #[derive(Clone, Copy)]
 pub(in crate::ui) enum Drag {
@@ -51,6 +55,8 @@ pub(in crate::ui) enum Drag {
     },
 }
 pub(in crate::ui) struct App {
+    #[cfg(windows)]
+    updates: updates::Updates,
     pub(in crate::ui) shell: Box<dyn Shell>,
     pub(in crate::ui) config: Config,
     pub(in crate::ui) eq_editor: audeze_overlay::eq::Editor,
@@ -133,6 +139,8 @@ impl App {
             note,
         } = launch;
         Self {
+            #[cfg(windows)]
+            updates: Default::default(),
             monitors: shell.monitors(),
             config,
             eq_editor: audeze_overlay::eq::Editor::default(),
@@ -406,8 +414,20 @@ pub(in crate::ui) fn menu(app: &mut App) {
     if !confirm_recording(app) {
         return;
     }
+    let status = app.updates.view();
+    let label = if status.upgrade {
+        "Overlay update available"
+    } else if status
+        .firmware
+        .is_some_and(|latest| dashboard::firmware_due(&app.sound, latest))
+    {
+        "Firmware update available"
+    } else {
+        "Headset & updates"
+    };
     let entries: Vec<_> = [
         (1, "Open"),
+        (6, label),
         (2, "Settings"),
         (3, "Reset position"),
         (4, "Hide"),
@@ -417,6 +437,14 @@ pub(in crate::ui) fn menu(app: &mut App) {
     .map(|(id, label)| MenuEntry::item(id, label))
     .collect();
     let command = match app.shell.popup_menu(&entries, MenuOrigin::TrayIcon) {
+        Some(6) => {
+            if app.edit {
+                finish_layout(app);
+            }
+            app.settings = Some(6);
+            show(app, true);
+            return;
+        }
         Some(1) => TrayCommand::Open,
         Some(2) => TrayCommand::Settings,
         Some(3) => TrayCommand::ResetPosition,
@@ -438,6 +466,7 @@ pub(in crate::ui) fn send(app: &mut App, c: Command) {
             Command::Sidetone(b) => app.sound.sidetone = Some(b),
             Command::SidetoneLevel(n) => app.sound.sidetone_level = Some(n),
             Command::Anc(s) => app.sound.anc = Some(s),
+            Command::Shutdown(t) => app.sound.shutdown = Some(t),
             Command::Noise(s) => app.sound.noise = Some(s),
             Command::EqSelect(slot) => app.sound.eq_index = Some(slot),
             Command::EqRefresh => (),
@@ -666,7 +695,13 @@ pub(in crate::ui) fn changed(app: &mut App) {
             None
         };
     }
+    #[cfg(windows)]
+    let version_changed = prev.headset_fw != next.headset_fw || prev.dongle_fw != next.dongle_fw;
     app.sound = next;
+    #[cfg(windows)]
+    if version_changed {
+        updates::notify(app);
+    }
     receive_eq(app);
     if connected_now && app.settings == Some(5) {
         open_eq(app);

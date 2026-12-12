@@ -16,7 +16,7 @@ fn row(
 ) {
     let x = 218.;
     c.text(title, Box2::new(x, y, w - 470., 28.), 18., FG, true, false);
-    let numeric = on.is_none() && key != "monitor";
+    let numeric = on.is_none() && !matches!(key, "monitor" | "shutdown");
     if numeric {
         c.wrapped_text(help, Box2::new(x, y + 29., w - 478., 38.), 14., SUB);
     } else {
@@ -37,7 +37,7 @@ fn row(
             b,
             Action::Setting(key, 0),
         );
-    } else if key == "monitor" {
+    } else if matches!(key, "monitor" | "shutdown") {
         button(
             c,
             h,
@@ -122,13 +122,18 @@ pub(super) fn settings_page(
     h: f32,
     section: usize,
 ) {
-    const TABS: [&str; 6] = [
+    const TABS: [&str; 7] = [
         "Appearance",
         "Cards & layout",
         "Notifications",
         "Shortcuts",
         "Startup & device",
         "Equalizer",
+        if cfg!(windows) {
+            "Headset & updates"
+        } else {
+            "Headset"
+        },
     ];
     c.rect(
         Box2::new(208., 82., w - 224., h - 126.),
@@ -163,6 +168,7 @@ pub(super) fn settings_page(
         3 if !cfg!(windows) => "Show or hide the overlay from anywhere.",
         3 => "Record a key or a modifier + key, then save it.",
         4 => "The USB dongle connects directly. The Audeze app can stay closed.",
+        6 => "Read device settings directly from your Maxwell 2 ANC.",
         5 => "Choose an EQ, pin quick switches, or tune a custom headset slot.",
         _ => "",
     };
@@ -609,10 +615,11 @@ pub(super) fn settings_page(
             );
         }
         5 => super::equalizer::page(c, hits, v, w),
+        6 => device_page(c, hits, v, w),
         _ => (),
     }
     let note = if v.note.is_empty() {
-        if v.settings == Some(5) {
+        if matches!(v.settings, Some(5 | 6)) {
             ""
         } else if v.settings == Some(2) {
             "Click a time to type milliseconds. Enter saves; Escape cancels."
@@ -630,4 +637,140 @@ pub(super) fn settings_page(
         false,
         false,
     );
+}
+
+fn version(v: Option<[u16; 4]>) -> String {
+    v.map(|[a, b, c, d]| format!("{a}.{b}.{c}.{d}"))
+        .unwrap_or_else(|| "Unavailable".into())
+}
+fn device_page(c: &mut Canvas, hits: &mut Vec<Hit>, v: &View, w: f32) {
+    let s = v.sound;
+    let u = &v.updates;
+    let label = |c: &mut Canvas, y, text: &str, title: bool| {
+        c.text(
+            text,
+            Box2::new(218., y, w - 253., 28.),
+            if title { 18. } else { 15. },
+            if title { FG } else { SUB },
+            title,
+            false,
+        );
+    };
+    if let Some(delay) = s.shutdown {
+        row(
+            c,
+            hits,
+            v,
+            180.,
+            w,
+            "Auto shutdown",
+            "Turn off the headset after this much inactivity.",
+            "shutdown",
+            &delay.label(),
+            None,
+        );
+    } else {
+        label(c, 180., "Auto shutdown", true);
+        label(
+            c,
+            210.,
+            "Unavailable. Connect your Maxwell 2 ANC and refresh.",
+            false,
+        );
+    }
+
+    label(c, 270., "Audeze firmware", true);
+    label(
+        c,
+        302.,
+        &format!(
+            "Headset   {}      ·      Dongle   {}",
+            version(s.headset_fw),
+            version(s.dongle_fw)
+        ),
+        false,
+    );
+    let mismatched = s.headset_fw.zip(s.dongle_fw).is_some_and(|(a, b)| a != b);
+    let status = if !cfg!(windows) {
+        "Use the official Audeze app to check for firmware updates.".into()
+    } else if s.family != Some(audeze_overlay::model::HeadsetFamily::Maxwell2Anc) {
+        "Connect a Maxwell 2 ANC to compare versions.".into()
+    } else if let Some(latest) = u.firmware {
+        let number = version(Some(latest));
+        if firmware_due(s, latest) {
+            format!("{number} available. Open the official Audeze app to update.")
+        } else if mismatched {
+            "Versions differ. Check both in the Audeze app.".into()
+        } else if s.headset_fw == Some(latest) && s.dongle_fw == Some(latest) {
+            "Headset and dongle are up to date.".into()
+        } else {
+            format!("Latest for Maxwell 2 ANC   {number}")
+        }
+    } else if u.firmware_error {
+        "Audeze check failed. Try again later.".into()
+    } else if u.busy {
+        "Checking Audeze…".into()
+    } else {
+        "Use Check now to compare with Audeze.".into()
+    };
+    label(c, 333., &status, false);
+    if cfg!(windows) {
+        c.line(&[(218., 383.), (w - 36., 383.)], 0x353535, 1., 1.);
+        label(
+            c,
+            402.,
+            concat!("Audeze Overlay   ", env!("CARGO_PKG_VERSION")),
+            true,
+        );
+        label(c, 434., &u.text, false);
+        if u.upgrade && !u.busy {
+            button(
+                c,
+                hits,
+                v,
+                Box2::new(w - 222., 398., 186., 38.),
+                if u.ready {
+                    "Install & restart"
+                } else {
+                    "Download update"
+                },
+                Action::Setting("install-update", 0),
+                true,
+            );
+        }
+        toggle_row(
+            c,
+            hits,
+            v,
+            491.,
+            w,
+            "Automatic update checks",
+            "Check GitHub and Audeze at startup and daily.",
+            "auto-updates",
+            v.config.check_updates,
+        );
+    }
+    if !u.busy {
+        button(
+            c,
+            hits,
+            v,
+            Box2::new(218., 590., 162., 40.),
+            if cfg!(windows) {
+                "Check now"
+            } else {
+                "Refresh device"
+            },
+            Action::Setting("refresh-device", 0),
+            false,
+        );
+    }
+    if cfg!(windows) {
+        label(
+            c,
+            642.,
+            "Open the official Audeze app to install firmware.",
+            false,
+        );
+    }
 }

@@ -332,6 +332,10 @@ pub(in crate::ui) fn timer_fired(app: &mut App, timer: Timer) {
         // Only the native self-test uses this timer, and it handles it itself.
         #[cfg(windows)]
         Timer::SelfTest => (),
+        #[cfg(windows)]
+        Timer::UpdatePoll => updates::poll(app),
+        #[cfg(windows)]
+        Timer::UpdateDaily => updates::check_updates(app),
     }
 }
 

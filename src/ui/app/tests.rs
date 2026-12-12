@@ -699,3 +699,44 @@ fn deferred_export_keeps_the_tuning_selected_when_the_dialog_opened() {
     assert!(app.pending_profile_file.is_none());
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn headset_page_and_menu_distinguish_never_from_missing() {
+    let mut app = open_app();
+    act(&mut app, Action::Settings, 0., 0.);
+    act(&mut app, Action::Tab(6), 0., 0.);
+    render(&mut app);
+    let shutdown = Action::Setting("shutdown", 0);
+    assert!(!app.hits.iter().any(|h| h.action == shutdown));
+    app.sound.shutdown = audeze_overlay::model::Shutdown::from_seconds(900);
+    render(&mut app);
+    assert!(app.hits.iter().any(|h| h.action == shutdown));
+    fake(&app).menus.borrow_mut().push_back(Some(11));
+    act(&mut app, shutdown, 0., 0.);
+    assert_eq!(app.sound.shutdown.unwrap().label(), "Never");
+    fake(&app).menus.borrow_mut().push_back(None);
+    act(&mut app, shutdown, 0., 0.);
+    assert_eq!(app.sound.shutdown.unwrap().seconds(), 0);
+}
+
+#[test]
+fn shutdown_menu_cannot_write_an_unavailable_field() {
+    let mut app = open_app();
+    app.sound.shutdown = None;
+    fake(&app).menus.borrow_mut().push_back(Some(1));
+    setting(&mut app, "shutdown", 0);
+    assert!(app.sound.shutdown.is_none());
+    assert_eq!(fake(&app).menus.borrow().len(), 1);
+}
+
+#[test]
+fn compare_each_firmware_numerically_and_ignore_missing_versions() {
+    let mut s = SoundState::default();
+    let latest = [1, 0, 5, 10];
+    assert!(!dashboard::firmware_due(&s, latest));
+    s.dongle_fw = Some([1, 0, 5, 9]);
+    s.headset_fw = Some(latest);
+    assert!(dashboard::firmware_due(&s, latest));
+    s.dongle_fw = Some([1, 0, 6, 0]);
+    assert!(!dashboard::firmware_due(&s, latest));
+}

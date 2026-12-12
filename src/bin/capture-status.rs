@@ -9,7 +9,11 @@ fn main() -> Result<(), String> {
     let mut device = Device::open()?;
     let mut state = device.initial_state();
     println!("Profile: {:?}", device.profile);
-    for query in [Query::MaxSidetone].into_iter().chain(QUERIES) {
+    for query in [Query::MaxSidetone].into_iter().chain(QUERIES).chain([
+        Query::Shutdown,
+        Query::HeadsetFirmware,
+        Query::DongleFirmware,
+    ]) {
         if !device.profile.supports_query(query) {
             continue;
         }
@@ -28,6 +32,10 @@ fn main() -> Result<(), String> {
             }
         }
     }
+    println!(
+        "Shutdown {:?}, headset {:?}, dongle {:?}",
+        state.shutdown, state.headset_fw, state.dongle_fw
+    );
     println!(
         "{}",
         serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?

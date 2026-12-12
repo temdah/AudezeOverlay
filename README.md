@@ -1,5 +1,7 @@
 # Audeze Overlay
 
+**Headset & updates** in Settings includes Maxwell 2 ANC auto shutdown and, on Windows, firmware notices and overlay updates. [How checks and installation work](docs/USER_GUIDE.md#headset--updates).
+
 **See what your headset is doing. Keep the game in focus.**
 
 A lightweight, native Rust overlay for Audeze Maxwell headset controls. Turn the

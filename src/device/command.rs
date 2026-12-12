@@ -23,6 +23,7 @@ pub const STATUS_MESSAGE: u32 = 0x8000 + 1;
 pub const CONTROL_MESSAGE: u32 = 0x8000 + 5;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    Shutdown(crate::model::Shutdown),
     Mix(u8),
     EqSelect(u8),
     EqRefresh,
@@ -51,6 +52,7 @@ pub(crate) struct QueuedCommand {
 }
 #[derive(Clone)]
 pub struct Controller {
+    pub(crate) refresh_device: Arc<AtomicBool>,
     pub(crate) topology_changed: Arc<AtomicBool>,
     pub(crate) pending: Arc<Mutex<VecDeque<QueuedCommand>>>,
     pub(crate) sequence: Arc<AtomicU64>,
@@ -59,6 +61,10 @@ pub struct Controller {
     pub(crate) error: Arc<Mutex<Option<String>>>,
 }
 impl Controller {
+    pub fn refresh_device(&self) {
+        self.refresh_device.store(true, Ordering::Release);
+        let _ = self.wake.try_send(());
+    }
     /// Coalesce device-change notifications; enumeration stays on the worker.
     pub fn devices_changed(&self) {
         self.topology_changed.store(true, Ordering::Release);

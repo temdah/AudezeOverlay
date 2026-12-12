@@ -28,6 +28,8 @@ fn timer_id(timer: Timer) -> usize {
         Timer::Reorder => REORDER,
         Timer::TrayRetry => TRAY_RETRY,
         Timer::SelfTest => 3,
+        Timer::UpdatePoll => UPDATE_POLL,
+        Timer::UpdateDaily => UPDATE_DAILY,
     }
 }
 
@@ -445,6 +447,29 @@ impl Shell for WinShell {
     }
 
     // ---- Notification-area icon.
+    fn update_notice(&self, message: &str) {
+        let mut n = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: 1,
+            uFlags: NIF_INFO,
+            ..Default::default()
+        };
+        for (out, ch) in n.szInfo.iter_mut().take(255).zip(message.encode_utf16()) {
+            *out = ch;
+        }
+        for (out, ch) in n
+            .szInfoTitle
+            .iter_mut()
+            .zip("Audeze Overlay".encode_utf16())
+        {
+            *out = ch;
+        }
+        // SAFETY: the initialized buffers and tray identity remain valid during this call.
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &n);
+        }
+    }
     fn tray_add(&mut self) -> bool {
         self.tray(NIM_ADD)
     }

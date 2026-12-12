@@ -158,6 +158,18 @@ fn load_profile(app: &mut App, index: usize) -> std::result::Result<(), String> 
     {
         return Ok(());
     }
+    // Do not start a live preview if persisting the slot name failed.
+    // A later send clears notices, so report the failure before issuing commands.
+    let slot = target.slot as usize - 6;
+    let previous_name = app.config.eq.name(target.slot).to_owned();
+    let mut config = app.config.clone();
+    config.eq.names[slot] = profile.name.chars().take(32).collect();
+    if !app.demo {
+        config
+            .save()
+            .map_err(|e| format!("Could not save the slot name: {e}"))?;
+    }
+    app.config = config;
     // Keep the baseline (including an existing preview) until ordered readback.
     let Some(draft) = app.eq_editor.draft_mut() else {
         return Err("The custom slot is no longer available.".into());
@@ -166,10 +178,7 @@ fn load_profile(app: &mut App, index: usize) -> std::result::Result<(), String> 
     draft.touched = (1 << 10) - 1;
     draft.previewing = true;
     app.eq_editor.library_entries[target.slot as usize - 6] = Some(index);
-    app.eq_editor.preview_names[target.slot as usize - 6]
-        .get_or_insert_with(|| app.config.eq.name(target.slot).to_owned());
-    app.config.eq.names[target.slot as usize - 6] = profile.name.chars().take(32).collect();
-    save(app);
+    app.eq_editor.preview_names[slot].get_or_insert(previous_name);
     if app.sound.eq_index != Some(target.slot) {
         send(app, Command::EqSelect(target.slot));
     }

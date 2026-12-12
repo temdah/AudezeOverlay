@@ -71,11 +71,14 @@ impl Device {
         self.hid.listen()
     }
     fn packet(&self, body: &[u8]) -> Result<()> {
+        self.routed_packet(self.profile.route(), body)
+    }
+    fn routed_packet(&self, route: u8, body: &[u8]) -> Result<()> {
         let mut storage = [0u8; 512];
         let bytes = &mut storage[..self.output_len];
         bytes[0] = 6;
         bytes[1] = body.len() as u8;
-        bytes[2] = self.profile.route();
+        bytes[2] = route;
         bytes[3..3 + body.len()].copy_from_slice(body);
         self.hid.write_report(bytes)
     }
@@ -91,6 +94,9 @@ impl Device {
             Query::EqBands => {
                 return self.packet(&[5, 0x5a, 5, 0, 0x30, 0x2e, 0x32, self.eq_slot, 10])
             }
+            Query::Shutdown => &[5, 0x5a, 4, 0, 0x83, 0x2c, 1, 0],
+            Query::HeadsetFirmware => &[5, 0x5a, 3, 0, 7, 0x1c, 0],
+            Query::DongleFirmware => return self.routed_packet(0, &[5, 0x5a, 3, 0, 7, 0x1c, 0]),
             Query::Mix => &[5, 0x5a, 4, 0, 0x83, 0x2c, 0x0b, 0],
             Query::Side => &[5, 0x5a, 4, 0, 0x83, 0x2c, 7, 0],
             Query::Level => &[5, 0x5a, 4, 0, 1, 9, 0x2c, 0],
@@ -119,6 +125,16 @@ impl Device {
             _ => (),
         }
         let (q, body) = match c {
+            Command::Shutdown(delay) => {
+                let [lo, hi] = delay.seconds().to_le_bytes();
+                let on = u8::from(delay.seconds() != 0);
+                (
+                    Query::Shutdown,
+                    vec![
+                        5, 0x5a, 12, 0, 0x82, 0x2c, 1, 0, on, 0, lo, hi, on, 0, lo, hi,
+                    ],
+                )
+            }
             Command::EqSelect(slot) if *slot < 10 && !self.profile.capabilities().anc => (
                 Query::EqSelectAck,
                 vec![5, 0x5a, 5, 0, 0, 9, 0, 0, *slot + 1],
@@ -205,6 +221,23 @@ impl Device {
         state: &mut SoundState,
         mut observed: impl FnMut(&[u8], Option<Query>, &SoundState),
     ) -> QueryUpdates {
+        // On wireless, only the short, self-contained dongle version response
+        // belongs to route zero. Never feed it into the headset frame stream.
+        if let [7, n, 0, rest @ ..] = bytes {
+            if self.profile.supports_query(Query::DongleFirmware) {
+                let mut updates = QueryUpdates::default();
+                if let Some(data) = rest.get(..*n as usize) {
+                    let frame = data
+                        .strip_prefix(&[5, 0x5b, 3, 0, 7, 0x1c, 0])
+                        .unwrap_or(data);
+                    if let Some(version) = super::protocol::firmware(frame) {
+                        state.dongle_fw = Some(version);
+                        updates.push(Query::DongleFirmware);
+                    }
+                }
+                return updates;
+            }
+        }
         if bytes.get(2) != Some(&self.profile.route()) {
             return QueryUpdates::default();
         }
@@ -296,6 +329,64 @@ mod tests {
         assert_eq!(writes.borrow()[0][9..12], [0x2c, 0, 16]);
     }
 
+    #[test]
+    fn shutdown_and_versions_from_ps_anc_capture() {
+        let (mut d, writes) = device(0x4ba9);
+        let mut s = d.initial_state();
+        let mut delay = [
+            7, 17, 128, 5, 91, 13, 0, 131, 44, 0, 1, 0, 1, 0, 132, 3, 1, 0, 132, 3,
+        ];
+        assert!(d.consume_report(&delay, &mut s).contains(&Query::Shutdown));
+        assert_eq!(s.shutdown.unwrap().seconds(), 900);
+        delay[19] = 4;
+        assert!(d.consume_report(&delay, &mut s).is_empty());
+        let mut version=*b"\x07\x18\x80\x05\x5b\x03\x00\x07\x1c\x00\x05\x5d\x0d\x00\x07\x1c\x00\x00\x08v1.0.5.7";
+        d.query(Query::HeadsetFirmware).unwrap();
+        assert!(d
+            .consume_report(&version, &mut s)
+            .contains(&Query::HeadsetFirmware));
+        assert_eq!(s.headset_fw, Some([1, 0, 5, 7]));
+        assert_eq!(s.dongle_fw, None);
+        d.query(Query::DongleFirmware).unwrap();
+        version[2] = 0;
+        assert!(d
+            .consume_report(&version, &mut s)
+            .contains(&Query::DongleFirmware));
+        assert_eq!(s.dongle_fw, s.headset_fw);
+        assert_eq!(writes.borrow()[0][..10], [6, 7, 128, 5, 90, 3, 0, 7, 28, 0]);
+        assert_eq!(writes.borrow()[1][2], 0);
+        version[18] = 20;
+        assert!(d.consume_report(&version, &mut s).is_empty());
+        assert_eq!(s.waiting_for_controls().shutdown, None);
+        assert_eq!(s.waiting_for_controls().dongle_fw, None);
+        let (mut cable, _) = device(0x4baa);
+        assert!(cable.query(Query::DongleFirmware).is_err());
+    }
+    #[test]
+    fn timeout_command_is_bounded_and_requires_matching_readback() {
+        use crate::model::Shutdown;
+        let (mut d, w) = device(0x4ba9);
+        let mut state = d.initial_state();
+        assert!(Shutdown::from_seconds(901).is_none());
+        for t in Shutdown::OPTIONS {
+            let cmd = Command::Shutdown(t);
+            assert_eq!(d.set(&cmd), Ok(Query::Shutdown));
+            assert!(!crate::device::command_matches(&cmd, &state));
+            let packet = w.borrow().last().unwrap().clone();
+            assert_eq!(packet[..11], [6, 16, 128, 5, 90, 12, 0, 130, 44, 1, 0]);
+            let [lo, hi] = t.seconds().to_le_bytes();
+            let enabled = u8::from(t.seconds() > 0);
+            assert_eq!(packet[11..19], [enabled, 0, lo, hi, enabled, 0, lo, hi]);
+            let mut response = vec![7, 17, 128, 5, 91, 13, 0, 131, 44, 0, 1, 0];
+            response.extend_from_slice(&packet[11..19]);
+            d.consume_report(&response, &mut state);
+            assert!(crate::device::command_matches(&cmd, &state));
+        }
+        let (mut old, w) = device(0x4b29);
+        assert!(old.query(Query::HeadsetFirmware).is_err());
+        assert!(old.set(&Command::Shutdown(Shutdown::OPTIONS[0])).is_err());
+        assert!(w.borrow().is_empty());
+    }
     #[test]
     fn replies_for_another_route_are_ignored() {
         let (mut device, _) = device(0x4ba9);

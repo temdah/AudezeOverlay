@@ -16,6 +16,9 @@ pub enum Query {
     EqWriteAck,
     EqSelectAck,
     MaxSidetone,
+    Shutdown,
+    HeadsetFirmware,
+    DongleFirmware,
 }
 /// An incomplete frame holds at most 191 bytes; the next report adds at most 61.
 /// Even at the six-byte minimum frame size, 64 slots cover that bounded input.
@@ -34,7 +37,7 @@ impl Default for QueryUpdates {
     }
 }
 impl QueryUpdates {
-    fn push(&mut self, query: Query) {
+    pub(super) fn push(&mut self, query: Query) {
         self.fields[self.len] = query;
         self.len += 1;
     }
@@ -136,6 +139,15 @@ pub(super) fn continuation_allowed(report: &[u8], stream: &[u8], already_extra: 
             (6..=192).contains(&expected) && stream.len() < expected
         })
 }
+pub(super) fn firmware(frame: &[u8]) -> Option<[u16; 4]> {
+    let [5, 0x5d, len, 0, 7, 0x1c, 0, 0, n, text @ ..] = frame else {
+        return None;
+    };
+    if text.len() != *n as usize || *len as usize != text.len() + 5 {
+        return None;
+    }
+    crate::model::version_parts(std::str::from_utf8(text).ok()?)
+}
 pub fn parse_frame(b: &[u8], s: &mut SoundState) -> Option<Query> {
     if b.len() < 7
         || b[0] != 5
@@ -147,7 +159,26 @@ pub fn parse_frame(b: &[u8], s: &mut SoundState) -> Option<Query> {
     if (b[4], b[5]) == (0x30, 0x2e) && s.capabilities.is_some_and(|caps| !caps.anc) {
         return None;
     }
+    let anc = s.capabilities.is_some_and(|caps| caps.anc);
     let q = match (b[4], b[5]) {
+        (7, 0x1c) if anc => {
+            s.headset_fw = Some(firmware(b)?);
+            Query::HeadsetFirmware
+        }
+        (0x83, 0x2c)
+            if anc
+                && b.len() == 17
+                && b[1] == 0x5b
+                && b[6..9] == [0, 1, 0]
+                && b[9..13] == b[13..17] =>
+        {
+            let seconds = u16::from_le_bytes([b[11], b[12]]);
+            if b[9] != u8::from(seconds != 0) || b[10] != 0 {
+                return None;
+            }
+            s.shutdown = Some(crate::model::Shutdown::from_seconds(seconds)?);
+            Query::Shutdown
+        }
         (0, 9)
             if b.len() == 9
                 && b[6..] == [0, 0, 0]

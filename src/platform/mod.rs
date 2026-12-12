@@ -2,3 +2,4 @@
 pub mod blur;
 pub mod profile_dialog;
 pub mod startup;
+pub mod updates;

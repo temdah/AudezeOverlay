@@ -461,6 +461,20 @@ pub(super) unsafe fn smoke(app: &mut App) {
                 "shortcut_discard_is_explicit".into(),
                 !app.recording && app.recorded_key.is_none(),
             ));
+            app.sound.shutdown = audeze_overlay::model::Shutdown::from_seconds(900);
+            act(app, Action::Tab(6), 0., 0.);
+            render(app);
+            app.checks.push((
+                "device_settings_render".into(),
+                app.hits
+                    .iter()
+                    .any(|h| h.action == Action::Setting("shutdown", 0))
+                    && app
+                        .hits
+                        .iter()
+                        .any(|h| h.action == Action::Setting("refresh-device", 0)),
+            ));
+            act(app, Action::Back, 0., 0.);
             let full = app.config.clone();
             app.popup_cards = Some(1);
             show(app, false);

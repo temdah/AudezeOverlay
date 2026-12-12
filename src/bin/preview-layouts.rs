@@ -18,6 +18,9 @@ fn main() {
     let mut painter = Painter::try_new().expect("A usable font is required for rendering previews");
     showcase();
     let sound = SoundState {
+        shutdown: audeze_overlay::model::Shutdown::from_seconds(900),
+        headset_fw: Some([1, 0, 5, 6]),
+        dongle_fw: Some([1, 0, 5, 7]),
         mix_revision: 0,
         eq_index: Some(0),
         eq_bands: None,
@@ -111,6 +114,7 @@ fn main() {
         ("swapped-five-columns", narrow_mix),
     ] {
         let view = View {
+            updates: Default::default(),
             eq_editor: None,
             config: &config,
             sound: &sound,
@@ -209,6 +213,7 @@ fn main() {
             state = state.waiting_for_controls();
         }
         let view = View {
+            updates: Default::default(),
             config: &status_config,
             sound: &state,
             eq_editor: None,
@@ -284,6 +289,7 @@ fn main() {
     ] {
         for scale in [1., 1.5, 2.] {
             let view = View {
+                updates: Default::default(),
                 config: &config,
                 sound: &inline_sound,
                 eq_editor: Some(&eq_editor),
@@ -330,6 +336,7 @@ fn main() {
     }
     let draft = audeze_overlay::input::NumberDraft::new("hold", 797);
     for (name, section) in [
+        ("device-updates", Some(6)),
         ("equalizer", Some(5)),
         ("cards-settings", Some(1)),
         ("editor", None),
@@ -338,6 +345,12 @@ fn main() {
         ("reset", Some(4)),
     ] {
         let view = View {
+            updates: dashboard::Updates {
+                text: "Version 1.2.0 available".into(),
+                upgrade: true,
+                firmware: Some([1, 0, 5, 7]),
+                ..Default::default()
+            },
             eq_editor: Some(&eq_editor),
             config: &config,
             sound: &sound,
@@ -395,6 +408,7 @@ fn main() {
                 now + std::time::Duration::from_millis(millis),
             );
             let view = View {
+                updates: Default::default(),
                 eq_editor: None,
                 config: &config,
                 sound: &after,
@@ -503,6 +517,7 @@ fn showcase() {
         ("equalizer", stacked, Some(5), false),
     ] {
         let view = View {
+            updates: Default::default(),
             config: &config,
             sound: &sound,
             eq_editor: Some(&editor),

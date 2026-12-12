@@ -2,6 +2,30 @@
 
 [Back to the project](../README.md)
 
+## Headset & updates
+
+Open Settings → Headset & updates (Headset on Linux). On Maxwell 2 ANC, choose
+Auto shutdown to set the headset's idle timeout. The menu offers 5, 10, 15,
+30, 45, 60, 90, 120, 240 and 360 minutes and Never. The control appears after a
+valid reading. The headset stores the choice. Reset App leaves it alone.
+
+On Windows, Check now refreshes the device readings and checks Audeze's
+Maxwell 2 ANC firmware feed and this project's latest stable GitHub release.
+Startup and daily checks are enabled by default. Turn off Automatic update
+checks for manual checks only. The HTTPS requests use Windows curl and send
+no serial numbers, device settings or installed firmware values. Offline
+headset controls remain available. When using a direct USB cable the dongle
+version can be unavailable. Check both components through the wireless dongle.
+Use the official Audeze app for all firmware installations.
+
+For the overlay itself, select Download update and then Install & restart.
+Save or discard pending EQ changes before restarting. The app checks the
+Windows installer size and SHA-256 digest against GitHub's release metadata.
+This relies on the project's GitHub release account and is not independent
+publisher signing. Portable users who want to stay portable should use the
+ZIP on GitHub instead. The built-in updater runs the per-user Windows installer.
+Linux users should continue to update through their existing package method.
+
 ## Use
 
 

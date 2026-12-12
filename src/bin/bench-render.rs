@@ -33,6 +33,7 @@ fn main() {
             start + Duration::from_millis(i * 16),
         );
         let view = dashboard::View {
+            updates: Default::default(),
             config: &config,
             sound: &sound,
             eq_editor: None,

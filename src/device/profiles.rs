@@ -13,6 +13,10 @@ impl Profile {
     pub fn supports_query(self, query: super::protocol::Query) -> bool {
         use super::protocol::Query;
         match query {
+            Query::Shutdown | Query::HeadsetFirmware => self.capabilities().anc,
+            Query::DongleFirmware => {
+                self.capabilities().anc && self.connection == Connection::WirelessDongle
+            }
             Query::Anc => self.capabilities().anc,
             Query::EqBands | Query::EqWriteAck => self.capabilities().eq_edit,
             _ => true,
@@ -21,7 +25,7 @@ impl Profile {
     pub fn supports_command(self, command: &super::command::Command) -> bool {
         use super::command::Command;
         match command {
-            Command::Anc(_) => self.capabilities().anc,
+            Command::Shutdown(_) | Command::Anc(_) => self.capabilities().anc,
             Command::EqLoad(_) | Command::EqGain { .. } => self.capabilities().eq_edit,
             _ => true,
         }

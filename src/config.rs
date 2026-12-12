@@ -41,6 +41,7 @@ pub struct Config {
     pub snap: bool,
     pub locked: bool,
     pub autostart: bool,
+    pub check_updates: bool,
     pub low_battery: u8,
     pub animations: bool,
     pub settings_page: usize,
@@ -82,6 +83,7 @@ impl Default for Config {
             snap: true,
             locked: false,
             autostart: false,
+            check_updates: true,
             low_battery: 20,
             animations: true,
             settings_page: 0,
@@ -252,8 +254,8 @@ impl Config {
                 || card.y < 0
                 || card.w < w
                 || card.h < h
-                || card.x + card.w > c.grid_columns
-                || card.y + card.h > c.grid_rows
+                || card.x.saturating_add(card.w) > c.grid_columns
+                || card.y.saturating_add(card.h) > c.grid_rows
             {
                 c.cards = crate::layout::defaults();
                 break;
@@ -266,7 +268,7 @@ impl Config {
         }) {
             c.cards = crate::layout::defaults();
         }
-        c.settings_page = c.settings_page.min(5);
+        c.settings_page = c.settings_page.min(6);
         c.eq_library.retain(|p| p.validate().is_ok());
         c.eq_library.truncate(crate::eq::profiles::MAX_PROFILES);
         if c.eq_profile == "maxwell_2_anc/ps" {

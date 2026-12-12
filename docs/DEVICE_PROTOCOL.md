@@ -119,3 +119,26 @@ controls and readbacks, then restore the original sound settings and EQ selectio
 Do not describe all additional models, charging telemetry or Bluetooth control
 as verified. The tested cable recovery restored 20/80; a brief firmware reset was
 audible before restoration.
+
+## Maxwell 2 ANC idle timer and version reads
+
+The same Windows binary identified above maps the timer enum at 0x140044450
+through ten little-endian seconds at 0x140325890, with Never mapped to zero.
+The write at 0x1400209c0 uses 05 5a 0c 00 82 2c 01 00 followed by two
+identical four-byte records (enabled, zero, seconds low, seconds high).
+Read at 0x140020be0 uses 05 5a 04 00 83 2c 01 00. A 17-byte reply carries
+both records after the status and key. The overlay rejects unknown durations
+and inconsistent records. Confirmation requires the selected value on readback.
+
+The version getter at 0x140023f60 uses 05 5a 03 00 07 1c 00 on the headset
+route and route zero for the dongle itself. Only the version notification
+is accepted from this extra route. The 05 5b acknowledgement does not carry
+the version. The 05 5d notification contains a length and ASCII version.
+These three queries are one-shot after connection or manual refresh, with
+extra timer readback after a write. The routine polling list stays unchanged.
+
+On 12 December 2026 the PS ANC dongle 3329:4ba9 returned 900 seconds and
+v1.0.5.7 on both routes. These readings are covered by regression fixtures.
+Idle timer writes are based on static inspection and synthetic tests only.
+Other ANC transports and variants still need hardware validation. There is
+no firmware download, reset or flashing command.

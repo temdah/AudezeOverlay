@@ -61,6 +61,10 @@ pub enum Timer {
     /// Steps the opt-in native self-test.
     #[cfg(windows)]
     SelfTest,
+    #[cfg(windows)]
+    UpdatePoll,
+    #[cfg(windows)]
+    UpdateDaily,
 }
 
 /// The pointer shape the logic wants over the current target.
@@ -247,6 +251,8 @@ pub trait Shell: Any {
     fn rebind_hotkey(&mut self, modifiers: u32, key: u32) -> bool;
 
     // ---- Notification-area icon.
+    #[cfg(windows)]
+    fn update_notice(&self, _message: &str) {}
     fn tray_add(&mut self) -> bool;
     fn tray_remove(&mut self);
 

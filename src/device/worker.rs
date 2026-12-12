@@ -1,5 +1,5 @@
 //! Maxwell 2 ANC USB-dongle sound protocol. Only the observed sound commands
-//! are exposed, including bounded custom EQ edits. No firmware or arbitrary commands.
+//! are exposed, including bounded custom EQ edits. No firmware writes or arbitrary commands.
 use super::{
     protocol::{Query, QUERIES},
     usb::Device,
@@ -45,7 +45,17 @@ pub fn trace_present(delivery: Delivery, alpha: u8, chat: Option<u8>) {
         });
     }
 }
-fn next_query(due: &[Option<Instant>; 12], now: Instant, previous: Option<Query>) -> Option<usize> {
+const QUERY_COUNT: usize = Query::DongleFirmware as usize + 1;
+const DEVICE_INFO: [Query; 3] = [
+    Query::Shutdown,
+    Query::HeadsetFirmware,
+    Query::DongleFirmware,
+];
+fn next_query(
+    due: &[Option<Instant>; QUERY_COUNT],
+    now: Instant,
+    previous: Option<Query>,
+) -> Option<usize> {
     let background = (1..7)
         .filter(|i| due[*i].is_some_and(|at| at <= now))
         .min_by_key(|i| due[*i]);
@@ -62,7 +72,7 @@ enum ReadyWork {
     Query(Query),
 }
 fn ready_work(
-    due: &[Option<Instant>; 12],
+    due: &[Option<Instant>; QUERY_COUNT],
     now: Instant,
     previous: Option<Query>,
     flight: bool,
@@ -236,6 +246,7 @@ pub fn start(
 ) -> Controller {
     let (tx, rx) = sync_channel(1);
     let c = Controller {
+        refresh_device: Default::default(),
         topology_changed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         sequence: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         mix_sequence: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -278,7 +289,7 @@ pub fn start(
                     .mix_sequence
                     .load(std::sync::atomic::Ordering::Relaxed);
                 let mut state = device.initial_state();
-                let mut due = [Some(Instant::now()); 12];
+                let mut due = [Some(Instant::now()); QUERY_COUNT];
                 for (i, query) in QUERIES.iter().enumerate() {
                     if !device.profile.supports_query(*query) {
                         due[i] = None;
@@ -291,6 +302,7 @@ pub fn start(
                 let mut write_ready = Instant::now();
                 let mut read_ready = Instant::now();
                 let mut previous = None;
+                let mut info = DEVICE_INFO.into_iter();
                 let mut pending_readback = Some(Query::MaxSidetone);
                 let mut eq_retry: Option<Instant> = None;
                 loop {
@@ -313,17 +325,54 @@ pub fn start(
                         trace.presentation(sample);
                     }
                     let mut state_may_have_changed = false;
+
+                    if worker
+                        .refresh_device
+                        .swap(false, std::sync::atomic::Ordering::AcqRel)
+                    {
+                        info = DEVICE_INFO.into_iter();
+                        state.shutdown = None;
+                        state.headset_fw = None;
+                        state.dongle_fw = None;
+                        state_may_have_changed = true;
+                    }
+                    // One info request after each successful mix cycle. Never
+                    // insert these in the periodic sound or EQ readback queues.
+                    if !info.as_slice().is_empty()
+                        && waiting.is_empty()
+                        && flight.is_none()
+                        && previous == Some(Query::Mix)
+                        && state.mix.is_some()
+                        && pending_readback.is_none()
+                        && eq_retry.is_none()
+                        && worker.pending.lock().unwrap().is_empty()
+                    {
+                        pending_readback = info.find(|q| device.profile.supports_query(*q));
+                    }
+                    // Shutdown is not periodic. Its due time only matters until
+                    // the matching readback arrives or confirmation expires.
+                    let shutdown_retry = waiting
+                        .iter()
+                        .any(|(q, _, _)| *q == Query::Shutdown)
+                        .then_some(due[Query::Shutdown as usize])
+                        .flatten();
                     let work = ready_work(
                         &due,
                         Instant::now(),
                         previous,
                         flight.is_some(),
                         write_ready,
-                        pending_readback.or_else(|| {
-                            eq_retry
-                                .filter(|at| *at <= Instant::now())
-                                .map(|_| Query::EqIndex)
-                        }),
+                        pending_readback
+                            .or_else(|| {
+                                eq_retry
+                                    .filter(|at| *at <= Instant::now())
+                                    .map(|_| Query::EqIndex)
+                            })
+                            .or_else(|| {
+                                shutdown_retry
+                                    .filter(|at| *at <= Instant::now())
+                                    .map(|_| Query::Shutdown)
+                            }),
                         !worker.pending.lock().unwrap().is_empty(),
                     );
                     if work == Some(ReadyWork::Write) {
@@ -404,7 +453,14 @@ pub fn start(
                         flight = Some((q, written, request_sequence));
                         previous = Some(q);
                         read_ready = written + Duration::from_millis(25);
-                        due[i] = Some(written + query_interval(q));
+                        due[i] = Some(
+                            written
+                                + if q == Query::Shutdown {
+                                    Duration::from_millis(110)
+                                } else {
+                                    query_interval(q)
+                                },
+                        );
                     }
                     let mut updated_fields = 0u16;
                     let mut received = Instant::now();
@@ -725,8 +781,9 @@ pub fn start(
                             Instant::now()
                         };
                         eq_retry
-                            .map(|retry| next.min(retry))
-                            .unwrap_or(next)
+                            .into_iter()
+                            .chain(shutdown_retry)
+                            .fold(next, Instant::min)
                             .max(write_ready)
                     };
                     // Sleep until useful work is due or a user command wakes us.
@@ -783,6 +840,7 @@ pub fn command_matches(c: &Command, s: &SoundState) -> bool {
             .map(|v| (v as i16 - *p as i16).abs() <= 2)
             .unwrap_or(false),
         Command::Anc(a) => s.anc.as_ref() == Some(a),
+        Command::Shutdown(t) => s.shutdown == Some(*t),
         Command::Noise(n) => s.noise.as_ref() == Some(n),
     }
 }
@@ -792,7 +850,7 @@ mod tests {
     #[test]
     fn unavailable_fields_are_never_scheduled_even_long_after_connecting() {
         let start = Instant::now();
-        let mut due = [None; 12];
+        let mut due = [None; QUERY_COUNT];
         due[0] = Some(start);
         due[Query::Battery as usize] = Some(start + query_interval(Query::Battery));
         let much_later = start + Duration::from_secs(400 * 24 * 3600);
@@ -805,7 +863,7 @@ mod tests {
     #[test]
     fn eq_write_requires_ack_then_readback_without_changing_mix_timing() {
         let now = Instant::now();
-        let due = [Some(now); 12];
+        let due = [Some(now); QUERY_COUNT];
         assert_eq!(
             ready_work(
                 &due,
@@ -839,7 +897,7 @@ mod tests {
     #[test]
     fn eq_saves_yield_to_due_mix_and_eq_is_never_polled_when_idle() {
         let now = Instant::now();
-        let mut due = [Some(now + Duration::from_secs(1)); 12];
+        let mut due = [Some(now + Duration::from_secs(1)); QUERY_COUNT];
         due[7] = Some(now);
         due[8] = Some(now);
         assert_eq!(next_query(&due, now, None), None);
@@ -856,7 +914,7 @@ mod tests {
     #[test]
     fn continuous_commands_get_one_readback_before_the_next_write() {
         let start = Instant::now();
-        let due = [Some(start); 12];
+        let due = [Some(start); QUERY_COUNT];
         let mut now = start;
         let mut previous = None;
         let mut operations = vec![];
@@ -972,7 +1030,7 @@ mod tests {
     #[test]
     fn overdue_background_reads_cannot_queue_ahead_of_mix() {
         let now = Instant::now();
-        let due = [Some(now - Duration::from_secs(1)); 12];
+        let due = [Some(now - Duration::from_secs(1)); QUERY_COUNT];
         assert_eq!(next_query(&due, now, Some(Query::Anc)), Some(0));
         let background = next_query(&due, now, Some(Query::Mix)).unwrap();
         assert_ne!(background, 0);
@@ -984,7 +1042,7 @@ mod tests {
             ),
             Some(0)
         );
-        let future = [Some(now + Duration::from_secs(1)); 12];
+        let future = [Some(now + Duration::from_secs(1)); QUERY_COUNT];
         assert_eq!(next_query(&future, now, None), None);
     }
 }

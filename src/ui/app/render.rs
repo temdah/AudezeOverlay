@@ -73,6 +73,14 @@ pub(in crate::ui) fn render_frame(app: &mut App, prepare_hidden: bool) {
     );
     app.motion_active = animation.active;
     let view = View {
+        #[cfg(windows)]
+        updates: if app.settings == Some(6) {
+            app.updates.view()
+        } else {
+            Default::default()
+        },
+        #[cfg(not(windows))]
+        updates: Default::default(),
         eq_editor: Some(&app.eq_editor),
         config,
         sound: &app.sound,

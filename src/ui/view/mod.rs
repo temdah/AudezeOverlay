@@ -53,7 +53,23 @@ pub struct Hit {
     pub rect: Box2,
     pub action: Action,
 }
+#[derive(Default)]
+pub struct Updates {
+    pub text: String,
+    pub busy: bool,
+    pub firmware: Option<[u16; 4]>,
+    pub firmware_error: bool,
+    pub upgrade: bool,
+    pub ready: bool,
+}
+pub fn firmware_due(sound: &SoundState, latest: [u16; 4]) -> bool {
+    [sound.headset_fw, sound.dongle_fw]
+        .into_iter()
+        .flatten()
+        .any(|v| v < latest)
+}
 pub struct View<'a> {
+    pub updates: Updates,
     pub config: &'a Config,
     pub eq_editor: Option<&'a audeze_overlay::eq::Editor>,
     pub sound: &'a SoundState,

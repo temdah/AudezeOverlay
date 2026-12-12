@@ -1,6 +1,6 @@
 [package]
 name = "audeze-overlay"
-version = "1.0.6"
+version = "1.1.0"
 edition = "2021"
 description = "A small native sound-status overlay for Audeze Maxwell headsets (Windows, and Linux on Wayland)"
 license = "MIT"
@@ -38,7 +38,7 @@ svgtypes = "0.16.1"
 # The Win32 API and the HID library are only meaningful on Windows. Other
 # targets build the portable core without them.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry", "Win32_System_Variant", "Win32_System_Ole", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Controls_Dialogs", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_Storage_FileSystem", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_Bluetooth", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Security", "Win32_System_IO"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry", "Win32_System_Variant", "Win32_System_Ole", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Controls_Dialogs", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_Storage_FileSystem", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_Bluetooth", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_IO"] }
 windows-core = "0.62"
 hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
 

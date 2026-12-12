@@ -45,6 +45,12 @@ pub struct Capabilities {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SoundState {
+    #[serde(skip)]
+    pub shutdown: Option<Shutdown>,
+    #[serde(skip)]
+    pub headset_fw: Option<[u16; 4]>,
+    #[serde(skip)]
+    pub dongle_fw: Option<[u16; 4]>,
     #[serde(default)]
     pub family: Option<HeadsetFamily>,
     #[serde(default)]
@@ -340,4 +346,51 @@ mod tests {
         assert!(next.sound_changed(&old));
         assert!(!next.sound_changed(&SoundState::default()));
     }
+}
+
+/// Firmware stores the idle timeout in seconds. Zero explicitly disables it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shutdown(u16);
+impl Shutdown {
+    pub const OPTIONS: [Self; 11] = [
+        Self(300),
+        Self(600),
+        Self(900),
+        Self(1800),
+        Self(2700),
+        Self(3600),
+        Self(5400),
+        Self(7200),
+        Self(14400),
+        Self(21600),
+        Self(0),
+    ];
+    pub fn from_seconds(seconds: u16) -> Option<Self> {
+        Self::OPTIONS.into_iter().find(|s| s.0 == seconds)
+    }
+    pub fn seconds(self) -> u16 {
+        self.0
+    }
+    pub fn label(self) -> String {
+        match self.0 {
+            0 => "Never".into(),
+            3600 => "1 hour".into(),
+            5400 => "1 hour 30 min".into(),
+            s if s > 3600 => format!("{} hours", s / 3600),
+            s => format!("{} min", s / 60),
+        }
+    }
+}
+
+pub fn version_parts<const N: usize>(value: &str) -> Option<[u16; N]> {
+    let mut parts = value.strip_prefix('v').unwrap_or(value).split('.');
+    let mut out = [0; N];
+    for n in &mut out {
+        let part = parts.next()?;
+        if !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *n = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(out)
 }

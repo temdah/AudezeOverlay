@@ -47,9 +47,15 @@ Name: "{group}\Audeze Overlay"; Filename: "{app}\Audeze Overlay.exe"; Parameters
 Name: "{autodesktop}\Audeze Overlay"; Filename: "{app}\Audeze Overlay.exe"; Parameters: "--open"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\Audeze Overlay.exe"; Parameters: "--open"; Flags: nowait; Check: IsOverlayUpdate
 Filename: "{app}\Audeze Overlay.exe"; Parameters: "--open"; Description: "Open Audeze Overlay"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function IsOverlayUpdate: Boolean;
+begin
+  Result := WizardSilent and (CompareText(ExpandConstant('{param:UPDATEOVERLAY|no}'), 'yes') = 0);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   StartupCommand: String;
